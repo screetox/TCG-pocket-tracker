@@ -152,6 +152,15 @@ def get_sub_booster_stats_data(user_id):
         .execute().data or []
     )
 
+@st.cache_data(show_spinner=False)
+def get_user_default_booster(user_id):
+    return (
+        supabase.table('default_booster')
+        .select('*')
+        .eq('user_id', user_id)
+        .execute().data or []
+    )
+
 users_data = get_users_data()
 user_list = [u['username'] for u in users_data]
 
@@ -309,7 +318,7 @@ def render_collection_editor(cards_data, view_key, user_id):
                 if upsert_payload:
                     supabase.table('collection').upsert(
                         upsert_payload,
-                        on_conflict='user_id,group_id'
+                        on_conflict='user_id, group_id'
                     ).execute()
 
                 if delete_group_ids:
@@ -319,9 +328,9 @@ def render_collection_editor(cards_data, view_key, user_id):
                         .in_('group_id', delete_group_ids) \
                         .execute()
 
-                get_collection_data.clear()
-                get_booster_stats_data.clear()
-                get_sub_booster_stats_data.clear()
+                get_collection_data.clear(user_id)
+                get_booster_stats_data.clear(user_id)
+                get_sub_booster_stats_data.clear(user_id)
 
                 st.toast(
                     f'{actual_updates} Karte(n) aktualisiert!',
@@ -576,6 +585,19 @@ if st.session_state.get('authentication_status'):
     user_id = current_user.get('id')
     user_role = current_user.get('role')
 
+    booster_list = get_booster_data()
+    user_default_booster = get_user_default_booster(user_id)
+    DEFAULT_BOOSTER_ID = user_default_booster[0]['booster_id'] \
+        if user_default_booster else None
+    DEFAULT_BOOSTER = next(
+        (b['booster_name'] for b in booster_list if b['id'] == DEFAULT_BOOSTER_ID),
+        CURRENT_BOOSTER
+    )
+    DEFAULT_SERIES = next(
+        (b['series'] for b in booster_list if b['id'] == DEFAULT_BOOSTER_ID),
+        CURRENT_SERIES
+    )
+
     # --- LOGOUT FORM ---
     st.sidebar.success(f'Hallo **{user_name}**!')
     if user_role == 'admin':
@@ -587,6 +609,72 @@ if st.session_state.get('authentication_status'):
         key='change_password_button'
     ):
         change_password(user_name)
+
+    #  --- SET DEFAULT BOOSTER ---
+    with st.sidebar:
+        st.header('Standard Booster')
+
+        default_series_data = get_series_data()
+        default_series_list = [s['series_name'] for s in default_series_data]
+
+        default_series_index = default_series_list.index(DEFAULT_SERIES) \
+            if DEFAULT_SERIES in default_series_list else 0
+
+        default_selected_series = st.selectbox(
+            'Wähle eine Serie:',
+            default_series_list,
+            index=default_series_index,
+            key='default_collection_series_select'
+        )
+
+        default_booster_data = get_booster_data(default_selected_series)
+        default_booster_list = [p['booster_name'] for p in default_booster_data]
+        default_booster_dict = {
+            p['booster_name']: p['id'] for p in default_booster_data
+        }
+
+        default_booster_index = default_booster_list.index(DEFAULT_BOOSTER) \
+            if DEFAULT_BOOSTER in default_booster_list else 0
+
+        default_selected_booster = st.selectbox(
+            'Wähle ein Booster:',
+            default_booster_list,
+            index=default_booster_index,
+            key='default_booster_select',
+            format_func=lambda name: (
+                f'{name} ({default_booster_dict.get(name, "")})'
+                if name in default_booster_dict else name
+            )
+        )
+
+        default_selected_booster_id = \
+            default_booster_dict.get(default_selected_booster)
+
+        if st.button('Booster speichern',
+            icon='💾',
+            key='save_default_booster'
+        ):
+            new_default_booster_response = (
+                supabase.table('default_booster')
+                .upsert(
+                    {
+                        'user_id': user_id,
+                        'booster_id': default_selected_booster_id
+                    },
+                    on_conflict='user_id, booster_id'
+                )
+                .execute()
+            )
+
+            if new_default_booster_response.data:
+                get_user_default_booster.clear(user_id)
+                st.success('Standard Booster erfolgreich festgelegt!')
+
+            else:
+                st.error('''
+                    Speichern fehlgeschlagen.
+                    Datenbank Logs überprüfen.
+                ''')
 
     # --- NAVIGATION ---
     if user_role == 'admin':
@@ -612,8 +700,8 @@ if st.session_state.get('authentication_status'):
                 series_data = get_series_data()
                 series_list = [s['series_name'] for s in series_data]
 
-                default_series_index = series_list.index(CURRENT_SERIES) \
-                    if CURRENT_SERIES in series_list else 0
+                default_series_index = series_list.index(DEFAULT_SERIES) \
+                    if DEFAULT_SERIES in series_list else 0
 
                 selected_series = st.selectbox(
                     'Wähle eine Serie:',
@@ -627,8 +715,8 @@ if st.session_state.get('authentication_status'):
                 booster_list = [p['booster_name'] for p in booster_data]
                 booster_dict = {p['booster_name']: p['id'] for p in booster_data}
 
-                default_booster_index = booster_list.index(CURRENT_BOOSTER) \
-                    if CURRENT_BOOSTER in booster_list else 0
+                default_booster_index = booster_list.index(DEFAULT_BOOSTER) \
+                    if DEFAULT_BOOSTER in booster_list else 0
 
                 selected_booster = st.selectbox(
                     'Wähle ein Booster:',
@@ -756,8 +844,8 @@ if st.session_state.get('authentication_status'):
                             s['series_name'] for s in missing_series_data
                         ]
                         missing_default_series_index = \
-                            missing_series_list.index(CURRENT_SERIES) \
-                            if CURRENT_SERIES in series_list else 0
+                            missing_series_list.index(DEFAULT_SERIES) \
+                            if DEFAULT_SERIES in series_list else 0
 
                         missing_selected_series = st.selectbox(
                             'Wähle eine Serie:',
@@ -777,8 +865,8 @@ if st.session_state.get('authentication_status'):
                             b['booster_name']: b['id'] for b in missing_booster_data
                         }
                         missing_default_booster_index = \
-                            missing_booster_list.index(CURRENT_BOOSTER) \
-                            if CURRENT_BOOSTER in missing_booster_list else 0
+                            missing_booster_list.index(DEFAULT_BOOSTER) \
+                            if DEFAULT_BOOSTER in missing_booster_list else 0
 
                         missing_selected_booster = st.selectbox(
                             'Wähle ein Booster:',
@@ -945,8 +1033,8 @@ if st.session_state.get('authentication_status'):
                             s['series_name'] for s in comp_series_data
                         ]
                         comp_default_series_index = \
-                            comp_series_list.index(CURRENT_SERIES) \
-                            if CURRENT_SERIES in series_list else 0
+                            comp_series_list.index(DEFAULT_SERIES) \
+                            if DEFAULT_SERIES in series_list else 0
 
                         comp_selected_series = st.selectbox(
                             'Wähle eine Serie:',
@@ -964,8 +1052,8 @@ if st.session_state.get('authentication_status'):
                             b['booster_name']: b['id'] for b in comp_booster_data
                         }
                         comp_default_booster_index = \
-                            comp_booster_list.index(CURRENT_BOOSTER) \
-                            if CURRENT_BOOSTER in comp_booster_list else 0
+                            comp_booster_list.index(DEFAULT_BOOSTER) \
+                            if DEFAULT_BOOSTER in comp_booster_list else 0
 
                         comp_selected_booster = st.selectbox(
                             'Wähle ein Booster:',
