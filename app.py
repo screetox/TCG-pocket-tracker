@@ -5,7 +5,7 @@ import pandas as pd
 import datetime as dt
 
 CURRENT_SERIES = 'Serie C'
-CURRENT_BOOSTER = 'C1'
+CURRENT_BOOSTER = 'C2'
 
 
 # ----------------------------------------------------------------------------------
@@ -141,14 +141,14 @@ def get_collection_data(user_id):
 @st.cache_data(ttl=dt.timedelta(days=1), show_spinner=False)
 def get_booster_stats_data(user_id):
     return (
-        supabase.rpc('get_booster_stats', { 'p_user_id': user_id })
+        supabase.rpc('get_booster_stats', {'p_user_id': user_id})
         .execute().data or []
     )
 
 @st.cache_data(ttl=dt.timedelta(days=1), show_spinner=False)
 def get_sub_booster_stats_data(user_id):
     return (
-        supabase.rpc('get_sub_booster_stats', { 'p_user_id': user_id })
+        supabase.rpc('get_sub_booster_stats', {'p_user_id': user_id})
         .execute().data or []
     )
 
@@ -311,6 +311,7 @@ def render_collection_editor(cards_data, view_key, user_id):
                     icon='⚠️',
                     duration='long'
                 )
+                st.session_state.pop(editor_key, None)
                 st.session_state[rev_key] += 1
                 st.rerun()
 
@@ -338,6 +339,7 @@ def render_collection_editor(cards_data, view_key, user_id):
                     duration='long'
                 )
 
+                st.session_state.pop(editor_key, None)
                 st.session_state[rev_key] += 1
                 st.rerun()
 
@@ -356,7 +358,7 @@ def search_cards_data(query):
         if query.lower() in str(card.get('name', '')).lower():
             matched_cards.append(card)
 
-    matched_cards.sort(key=lambda x: x.get('id', ''))
+    matched_cards.sort(key=lambda x: x.get('id') or '')
     return matched_cards
 
 def color_percentage(val):
@@ -490,6 +492,7 @@ def booster_creation_dialog(missing_booster):
         return
 
     booster_to_submit = {}
+    has_validation_error = False
 
     for booster in missing_booster:
         st.subheader(booster)
@@ -508,7 +511,7 @@ def booster_creation_dialog(missing_booster):
                 placeholder='A1',
                 key=f'id_input_{booster}',
                 disabled=not create_it
-            )
+            ).strip()
 
         with booster_creation_right:
             selected_series = st.selectbox(
@@ -521,6 +524,8 @@ def booster_creation_dialog(missing_booster):
             )
 
         if create_it:
+            if not booster_id or not selected_series:
+                has_validation_error = True
             booster_to_submit[booster] = {
                 'id': booster_id,
                 'booster_name': booster,
@@ -533,6 +538,11 @@ def booster_creation_dialog(missing_booster):
         records_to_insert = list(booster_to_submit.values())
         if not records_to_insert:
             st.warning('Keine Booster zum Erstellen ausgewählt.')
+            return
+
+        if has_validation_error:
+            st.warning('Bitte für alle ausgewählten Booster \
+                eine ID und Serie angeben.')
             return
 
         try:
@@ -610,7 +620,7 @@ if st.session_state.get('authentication_status'):
     ):
         change_password(user_name)
 
-    #  --- SET DEFAULT BOOSTER ---
+    # --- SET DEFAULT BOOSTER ---
     with st.sidebar:
         st.header('Standard Booster')
 
@@ -650,7 +660,8 @@ if st.session_state.get('authentication_status'):
         default_selected_booster_id = \
             default_booster_dict.get(default_selected_booster)
 
-        if st.button('Booster speichern',
+        if st.button(
+            'Booster speichern',
             icon='💾',
             key='save_default_booster'
         ):
@@ -661,14 +672,19 @@ if st.session_state.get('authentication_status'):
                         'user_id': user_id,
                         'booster_id': default_selected_booster_id
                     },
-                    on_conflict='user_id, booster_id'
+                    on_conflict='user_id'
                 )
                 .execute()
             )
 
             if new_default_booster_response.data:
                 get_user_default_booster.clear(user_id)
-                st.success('Standard Booster erfolgreich festgelegt!')
+                st.toast(
+                    'Standard Booster erfolgreich festgelegt!',
+                    icon='✔️',
+                    duration='long'
+                )
+                st.rerun()
 
             else:
                 st.error('''
@@ -845,7 +861,7 @@ if st.session_state.get('authentication_status'):
                         ]
                         missing_default_series_index = \
                             missing_series_list.index(DEFAULT_SERIES) \
-                            if DEFAULT_SERIES in series_list else 0
+                            if DEFAULT_SERIES in missing_series_list else 0
 
                         missing_selected_series = st.selectbox(
                             'Wähle eine Serie:',
@@ -980,11 +996,9 @@ if st.session_state.get('authentication_status'):
                             'name': st.column_config.TextColumn('Name'),
                             'booster': st.column_config.TextColumn('Booster'),
                             'note': st.column_config.TextColumn('Notiz'),
-                            'rarity': st.column_config.TextColumn(
-                                'Seltenheit'
-                            ),
+                            'rarity': st.column_config.TextColumn('Seltenheit'),
                             'available_from': st.column_config.TextColumn(
-                                'Hat Karte mehrfach'
+                                'Verfügbar bei'
                             )
                         },
                         placeholder='-',
@@ -1034,7 +1048,7 @@ if st.session_state.get('authentication_status'):
                         ]
                         comp_default_series_index = \
                             comp_series_list.index(DEFAULT_SERIES) \
-                            if DEFAULT_SERIES in series_list else 0
+                            if DEFAULT_SERIES in comp_series_list else 0
 
                         comp_selected_series = st.selectbox(
                             'Wähle eine Serie:',
@@ -1146,7 +1160,7 @@ if st.session_state.get('authentication_status'):
                         comparison_rows.append({
                             'id': card.get('id'),
                             'name': card.get('name'),
-                            'booster': card.get('booster'),
+                            'booster': card.get('booster_name'),
                             'rarity': card.get('rarity'),
                             'my_status': my_counts.get(group_id),
                             'their_status': their_counts.get(group_id),
@@ -1171,12 +1185,13 @@ if st.session_state.get('authentication_status'):
                         st.dataframe(
                             df_comp,
                             column_order=[
-                                'id', 'name', 'rarity', 'my_status',
-                                'their_status', 'status'
+                                'id', 'name', 'booster', 'rarity',
+                                'my_status', 'their_status', 'status'
                             ],
                             column_config={
                                 'id': st.column_config.TextColumn('ID'),
                                 'name': st.column_config.TextColumn('Name'),
+                                'booster': st.column_config.TextColumn('Booster'),
                                 'status': st.column_config.TextColumn('Vergleich'),
                                 'rarity': st.column_config.TextColumn(
                                     'Seltenheit'
@@ -1221,9 +1236,9 @@ if st.session_state.get('authentication_status'):
 
             st.subheader('Neue Karten hochladen')
             uploaded_file = st.file_uploader(
-                '**CSV Datei auswählen**',
+                '**CSV- oder Excel-Datei auswählen**',
                 type=['csv', 'xlsx'],
-                key='new_cards_upload'
+                key='admin_card_upload'
             )
 
             if uploaded_file is not None:
@@ -1233,13 +1248,12 @@ if st.session_state.get('authentication_status'):
                     elif uploaded_file.name.endswith('.xlsx'):
                         file_df = pd.read_excel(uploaded_file, engine='openpyxl')
 
-                    file_df = file_df.where(pd.notnull(file_df), None)
                     file_df.columns = file_df.columns.str.strip()
 
-                    required_cols = {
+                    required_cols = [
                         'id', 'name', 'booster_name', 'rarity', 'note', 'group_id'
-                    }
-                    missing_cols = required_cols - set(file_df.columns)
+                    ]
+                    missing_cols = set(required_cols) - set(file_df.columns)
 
                     if missing_cols:
                         st.error(
@@ -1255,7 +1269,7 @@ if st.session_state.get('authentication_status'):
                         )
 
                     else:
-                        file_df = file_df.set_index('id')
+                        file_df = file_df[required_cols].copy()
 
                         rarities = {
                             'C Pocket': '♢',
@@ -1272,58 +1286,53 @@ if st.session_state.get('authentication_status'):
                             'U Pocket parallel': '♢♢ parallel',
                             'R Pocket parallel': '♢♢♢ parallel'
                         }
-                        unmapped_rarities = (
-                            set(file_df['rarity']) - set(rarities.keys())
-                        )
+                        unmapped_rarities = {
+                            str(r) for r in file_df['rarity'].dropna()
+                            if r not in rarities
+                        }
                         file_df['rarity'] = file_df['rarity'].replace(rarities)
-
-                        string_ids = file_df[
-                            file_df['group_id'].apply(lambda x: isinstance(x, str))
-                        ]['group_id'].unique().tolist()
 
                         all_cards = get_all_cards()
 
-                        id_mapping = {}
-                        if string_ids:
-                            for card in all_cards:
-                                if card.get('id') in string_ids:
-                                    id_mapping[card['id']] = card.get('group_id')
-
-                        valid_group_ids = [
-                            c['group_id'] for c in all_cards
-                            if c.get('group_id') is not None
-                        ]
-
-                        if not valid_group_ids:
+                        id_mapping = {
+                            str(c['id']): int(c['group_id'])
+                            for c in all_cards
+                            if c.get('id') is not None
+                            and c.get('group_id') is not None
+                        }
+                        if not id_mapping:
                             raise RuntimeError(
                                 'Datenbank Rückgabe fehlerhaft oder leer.'
                             )
 
-                        new_group_id = max(valid_group_ids) + 1
+                        new_group_id = max(id_mapping.values()) + 1
                         new_group_ids = []
 
-                        for val in file_df['group_id']:
+                        for card_id, val in \
+                        zip(file_df['id'], file_df['group_id']):
                             if pd.isna(val):
-                                new_group_ids.append(new_group_id)
+                                assigned_id = new_group_id
                                 new_group_id += 1
                             elif isinstance(val, str):
-                                copy_group_id = id_mapping.get(val, None)
-                                if copy_group_id:
-                                    new_group_ids.append(copy_group_id)
+                                ref_id = val.strip()
+                                if ref_id in id_mapping:
+                                    assigned_id = id_mapping[ref_id]
                                 else:
-                                    new_group_ids.append(new_group_id)
+                                    assigned_id = new_group_id
                                     new_group_id += 1
                             else:
-                                new_group_ids.append(val)
+                                assigned_id = int(val)
+
+                            id_mapping[card_id] = assigned_id
+                            new_group_ids.append(assigned_id)
+
                         file_df['group_id'] = new_group_ids
 
                         st.write('**Vorschau:**')
                         st.dataframe(
                             file_df,
-                            column_order=[
-                                'id', 'name', 'booster_name',
-                                'rarity', 'note', 'group_id'
-                            ],
+                            hide_index=True,
+                            column_order=required_cols,
                             column_config={
                                 'id': st.column_config.TextColumn('ID'),
                                 'name': st.column_config.TextColumn('Name'),
@@ -1337,10 +1346,11 @@ if st.session_state.get('authentication_status'):
                             placeholder='-'
                         )
 
-                        st.info(
-                            f'Vom Standard abweichende Seltenheiten gefunden: \
-                                {", ".join(unmapped_rarities)}'
-                        )
+                        if len(unmapped_rarities) != 0:
+                            st.info(
+                                'Vom Standard abweichende Seltenheiten gefunden:'
+                                f'{", ".join(unmapped_rarities)}'
+                            )
 
                         all_booster = get_booster_data()
                         valid_booster = {row['booster_name'] for row in all_booster}
@@ -1371,9 +1381,9 @@ if st.session_state.get('authentication_status'):
                             icon='🗂️',
                             key='add_new_cards_button'
                         ):
-                            file_df = file_df.astype(object) \
+                            clean_df = file_df.astype(object) \
                                 .where(pd.notnull(file_df), None)
-                            records = file_df.to_dict(orient='records')
+                            records = clean_df.to_dict(orient='records')
 
                             card_upload_response = (
                                 supabase.table('cards')
